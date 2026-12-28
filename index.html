@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>工作看板</title>
+<title>看板</title>
 <script>
   // 在畫面出現前套用選過的主題，避免閃白；沒選過就跟著系統
   document.documentElement.style.colorScheme = localStorage.getItem('kanban-theme') || '';
@@ -99,7 +99,7 @@
 </style>
 </head>
 <body>
-<header><h1>工作看板</h1><span id="summary"></span><button type="button" id="theme"></button><button type="button" id="export">匯出 JSON</button><button type="button" id="import">匯入 JSON</button><input type="file" id="import-file" accept=".json,application/json" hidden></header>
+<header><h1>看板</h1><span id="summary"></span><button type="button" id="theme"></button><button type="button" id="export">匯出 JSON</button><button type="button" id="import">匯入 JSON</button><input type="file" id="import-file" accept=".json,application/json" hidden></header>
 <main id="board"></main>
 
 <div id="toast" role="status" hidden><span></span><button type="button">復原</button></div>
