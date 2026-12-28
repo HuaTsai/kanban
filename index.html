@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作看板</title>
+<script>
+  // 在畫面出現前套用選過的主題，避免閃白；沒選過就跟著系統
+  document.documentElement.style.colorScheme = localStorage.getItem('kanban-theme') || '';
+</script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#e9eeee, #111819);
+    --lane: light-dark(#dfe6e6, #192224);
+    --card: light-dark(#ffffff, #243032);
+    --text: light-dark(#152224, #e6eded);
+    --muted: light-dark(#556769, #94a6a8);
+    --line: light-dark(#c8d3d3, #344345);
+    --accent: light-dark(#0b6e69, #58c4bb);
+    --on-accent: light-dark(#ffffff, #0d1b1b);
+    --late: light-dark(#b3341f, #ff9480);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 32px clamp(16px, 4vw, 56px);
+    background: var(--bg); color: var(--text);
+    font: 15px/1.55 system-ui, "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif;
+  }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; }
+  #summary { color: var(--muted); }
+  #theme { margin-left: auto; }
+  header button {
+    font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--line); background: none; color: inherit; white-space: nowrap;
+  }
+  header button:hover { border-color: var(--accent); }
+  #board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .lane { background: var(--lane); border-radius: 14px; padding: 16px 12px 12px; }
+  .lane h2 { margin: 0 6px 12px; font-size: 16px; display: flex; justify-content: space-between; }
+  .lane h2 span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .list { min-height: 72px; display: flex; flex-direction: column; gap: 8px; }
+  .list:empty::before { content: "拖曳到這裡，或在下方新增"; color: var(--muted); margin: auto; font-size: 14px; }
+  .card {
+    position: relative; cursor: grab; background: var(--card);
+    border: 1px solid transparent; border-radius: 10px;
+    overflow-wrap: anywhere; transition: border-color .15s;
+  }
+  .open { padding: 11px 40px 11px 13px; border-radius: 10px; }
+  .remove {
+    position: absolute; top: 7px; right: 7px; width: 30px; height: 30px; padding: 0;
+    border: 0; border-radius: 7px; background: none; color: var(--muted); font: 20px/1 system-ui; cursor: pointer;
+  }
+  .remove:hover { color: var(--late); background: var(--lane); }
+  .card.editing { cursor: auto; border-color: var(--accent); }
+  .edit { display: grid; gap: 8px; padding: 8px; }
+  .edit [name="title"] { width: calc(100% - 36px); font-weight: 550; }
+  .card:hover { border-color: var(--accent); }
+  .card.dragging { opacity: .4; border: 1px dashed var(--accent); }
+  .card b { display: block; white-space: pre-wrap; font-weight: 550; }
+  .card small { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .card .late { color: var(--late); font-weight: 600; }
+  [data-status="done"] .card b { color: var(--muted); text-decoration: line-through; }
+  input, textarea, select {
+    width: 100%; font: inherit; color: inherit; background: var(--card);
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px;
+  }
+  textarea { display: block; resize: vertical; field-sizing: content; max-height: 50vh; }
+  input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
+  input:disabled { display: none; }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  .add { margin-top: 10px; }
+  .add input, .add textarea { background: transparent; }
+  .add input:focus, .add textarea:focus { background: var(--card); }
+  .add-more { display: none; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 8px; }
+  .add:focus-within .add-more, .add:has(> textarea:not(:placeholder-shown)) .add-more { display: flex; }
+  .due { flex: 1 1 225px; min-width: 0; display: grid; gap: 8px; }
+  .pair { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; }
+  .pair[hidden] { display: none; }
+  .pair label { display: flex; align-items: center; gap: 6px; min-width: 64px; font-size: 14px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+  .pair input:not([type="checkbox"]) { flex: 1 1 140px; width: 140px; }
+  .edit-end { display: flex; gap: 8px; }
+  .hint { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+  .add-more button, .edit-end button {
+    font: inherit; padding: 8px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent);
+  }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px);
+    display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 18px; border-radius: 12px;
+    background: var(--text); color: var(--bg); box-shadow: 0 8px 28px #0004;
+  }
+  #toast[hidden] { display: none; }
+  #toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #toast button { font: inherit; font-weight: 600; flex: none; padding: 4px 10px; border: 1px solid; border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+  @media (max-width: 760px) { #board { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header><h1>工作看板</h1><span id="summary"></span><button type="button" id="theme"></button><button type="button" id="export">匯出 JSON</button><button type="button" id="import">匯入 JSON</button><input type="file" id="import-file" accept=".json,application/json" hidden></header>
+<main id="board"></main>
+
+<div id="toast" role="status" hidden><span></span><button type="button">復原</button></div>
+
+<script>
+const KEY = 'kanban-cards';
+const STATUSES = { todo: '待辦', doing: '進行中', done: '完成' };
+const $ = id => document.getElementById(id);
+const board = $('board'), toast = $('toast');
+const today = () => new Date().toLocaleDateString('sv'); // 本地時區 YYYY-MM-DD
+const now = () => new Date().toLocaleString('sv').slice(0, 16).replace(' ', 'T'); // YYYY-MM-DDTHH:MM
+const isLate = due => due < (due.includes('T') ? now() : today());
+// 備註欄已移除，舊卡片的備註併入標題，避免內容遺失
+const mergeNote = ({ note, ...c }) => note ? { ...c, title: `${c.title}\n${note}` } : c;
+const load = () => JSON.parse(localStorage.getItem(KEY) || '[]').map(mergeNote);
+let cards = load(), editingId = null, dragging = null, toastTimer;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// Enter 送出、Shift+Enter 換行；輸入法選字中的 Enter（keyCode 229）不送出
+function submitOnEnter(e) {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  e.target.form.requestSubmit();
+}
+
+// 到期日與時間，都可取消勾選；值為 ''、YYYY-MM-DD 或 YYYY-MM-DDTHH:MM
+function dueField(value) {
+  const dateOn = el('input', { type: 'checkbox' }), timeOn = el('input', { type: 'checkbox' });
+  const date = el('input', { type: 'date', ariaLabel: '到期日期' });
+  const time = el('input', { type: 'time', ariaLabel: '到期時間' });
+  const timeRow = el('div', { className: 'pair' }, el('label', {}, timeOn, '時間'), time);
+  const setTime = v => { timeOn.checked = !!v; time.value = v; time.disabled = !v; };
+  const set = v => {
+    const [d, t = ''] = v.split('T');
+    dateOn.checked = !!d; date.value = d; date.disabled = !d;
+    timeRow.hidden = !d;
+    setTime(t);
+  };
+  const nextHour = () => {
+    const h = new Date().getHours() + 1;
+    return h > 23 ? '23:59' : `${String(h).padStart(2, '0')}:00`;
+  };
+  dateOn.oninput = () => set(dateOn.checked ? today() : '');
+  timeOn.oninput = () => setTime(timeOn.checked ? nextHour() : '');
+  set(value);
+  return {
+    node: el('div', { className: 'due' }, el('div', { className: 'pair' }, el('label', {}, dateOn, '到期日'), date), timeRow),
+    get: () => date.value && time.value ? `${date.value}T${time.value}` : date.value,
+    set,
+  };
+}
+
+const store = () => localStorage.setItem(KEY, JSON.stringify(cards));
+function save() {
+  store();
+  render();
+}
+
+for (const [status, name] of Object.entries(STATUSES)) {
+  const input = el('textarea', { rows: 1, placeholder: '＋ 新增事項', onkeydown: submitOnEnter, ariaLabel: `新增到${name}` });
+  const due = dueField(today());
+  const add = el('form', { className: 'add' }, input,
+    el('div', { className: 'add-more' }, due.node, el('button', { textContent: '新增' }), el('small', { className: 'hint', textContent: 'Enter 新增，Shift+Enter 換行' })));
+  add.onsubmit = e => {
+    e.preventDefault();
+    const title = input.value.trim();
+    if (!title) return;
+    cards.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), title, due: due.get(), status });
+    input.value = '';
+    due.set(today());
+    input.focus();
+    save();
+  };
+  // 重新開始輸入時更新預設日期，避免頁面放到隔天還停在昨天
+  add.addEventListener('focusin', e => {
+    if (!add.contains(e.relatedTarget) && !input.value) due.set(today());
+  });
+  const list = el('div', { className: 'list' });
+  const lane = el('section', { className: 'lane' }, el('h2', {}, name, el('span')), list, add);
+  lane.dataset.status = status;
+  // dragenter 也要接受，否則快速放開時瀏覽器會當成取消
+  lane.ondragenter = e => { if (dragging) e.preventDefault(); };
+  lane.ondragover = e => {
+    if (!dragging) return;
+    e.preventDefault();
+    const next = [...list.children].find(c => {
+      const r = c.getBoundingClientRect();
+      return c !== dragging && e.clientY < r.top + r.height / 2;
+    });
+    list.insertBefore(dragging, next || null);
+  };
+  lane.ondrop = e => {
+    if (!dragging) return;
+    e.preventDefault();
+    // 拖曳時已即時移動 DOM，放下後依畫面順序回寫資料
+    cards = [...board.querySelectorAll('.card')].map(c => ({
+      ...cards.find(x => x.id === c.dataset.id),
+      status: c.closest('.lane').dataset.status,
+    }));
+    save();
+  };
+  board.append(lane);
+}
+
+function render() {
+  for (const lane of board.children) {
+    const items = cards.filter(c => c.status === lane.dataset.status);
+    lane.querySelector('h2 span').textContent = items.length;
+    lane.querySelector('.list').replaceChildren(...items.map(cardNode));
+  }
+  const open = cards.filter(c => c.status !== 'done').length;
+  $('summary').textContent = open ? `${open} 項未完成` : '';
+}
+
+function cardNode(c) {
+  const editing = c.id === editingId;
+  const remove = el('button', { type: 'button', className: 'remove', textContent: '×', title: '刪除', ariaLabel: `刪除 ${c.title}` });
+  remove.onclick = () => removeCard(c);
+  const node = el('div', { className: editing ? 'card editing' : 'card', draggable: !editing }, editing ? editForm(c) : cardBody(c), remove);
+  node.dataset.id = c.id;
+  node.ondragstart = e => {
+    if (editing) return;
+    dragging = node;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', c.title);
+    requestAnimationFrame(() => node.classList.add('dragging'));
+  };
+  node.ondragend = () => { dragging = null; render(); };
+  return node;
+}
+
+function cardBody(c) {
+  const body = el('div', { className: 'open', tabIndex: 0, role: 'button' }, el('b', { textContent: c.title }));
+  if (c.due) {
+    const late = c.status !== 'done' && isLate(c.due);
+    body.append(el('small', { className: late ? 'late' : '', textContent: `${late ? '已逾期' : '到期'} ${c.due.replaceAll('-', '/').replace('T', ' ')}` }));
+  }
+  body.onclick = () => { editingId = c.id; render(); board.querySelector('.edit [name=title]').focus(); };
+  body.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); body.click(); }
+  };
+  return body;
+}
+
+// 在卡片上直接編輯，輸入時即時儲存
+function editForm(c) {
+  const title = el('textarea', { name: 'title', rows: 1, onkeydown: submitOnEnter, value: c.title, ariaLabel: '標題' });
+  const due = dueField(c.due);
+  const status = el('select', { name: 'status', ariaLabel: '狀態' }, ...Object.entries(STATUSES).map(([k, v]) => new Option(v, k)));
+  status.value = c.status;
+  const form = el('form', { className: 'edit' }, title, due.node,
+    el('div', { className: 'edit-end' }, status, el('button', { textContent: '收合' })));
+  form.oninput = () => {
+    const moved = status.value !== c.status;
+    Object.assign(c, { title: title.value.trim() || c.title, due: due.get(), status: status.value });
+    store();
+    if (moved) { render(); board.querySelector('.edit select').focus(); }
+  };
+  form.onsubmit = e => { e.preventDefault(); closeEdit(); };
+  form.onkeydown = e => { if (e.key === 'Escape' && !e.isComposing) closeEdit(); };
+  return form;
+}
+
+function closeEdit() {
+  const id = editingId;
+  editingId = null;
+  render();
+  [...board.querySelectorAll('.card')].find(n => n.dataset.id === id)?.querySelector('.open').focus();
+}
+
+function removeCard(card) {
+  const index = cards.findIndex(c => c.id === card.id);
+  cards.splice(index, 1);
+  if (editingId === card.id) editingId = null;
+  save();
+  showToast(`已刪除「${card.title}」`, () => cards.splice(index, 0, card));
+}
+
+// 沒有 undo 時只顯示訊息，不顯示復原按鈕
+function showToast(text, undo) {
+  const button = toast.querySelector('button');
+  toast.querySelector('span').textContent = text;
+  button.hidden = !undo;
+  button.onclick = () => {
+    undo();
+    toast.hidden = true;
+    save();
+  };
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 6000);
+}
+
+// 點卡片以外的地方就收合
+document.addEventListener('click', e => {
+  if (editingId && !e.target.closest('.card')) { editingId = null; render(); }
+});
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (localStorage.getItem('kanban-theme') || (systemDark.matches ? 'dark' : 'light')) === 'dark';
+const labelTheme = () => { $('theme').textContent = isDark() ? '淺色模式' : '深色模式'; };
+$('theme').onclick = () => {
+  const theme = isDark() ? 'light' : 'dark';
+  localStorage.setItem('kanban-theme', theme);
+  document.documentElement.style.colorScheme = theme;
+  labelTheme();
+};
+systemDark.onchange = labelTheme;
+labelTheme();
+
+$('export').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(cards, null, 2)], { type: 'application/json' }));
+  el('a', { href: url, download: `kanban-${today()}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const isCard = c => c && typeof c.id === 'string' && typeof c.title === 'string' && c.title.trim()
+  && Object.hasOwn(STATUSES, c.status) && /^(\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?)?$/.test(c.due);
+$('import').onclick = () => $('import-file').click();
+$('import-file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  let imported;
+  try {
+    imported = JSON.parse(await file.text());
+    if (!imported.every(isCard) || new Set(imported.map(c => c.id)).size !== imported.length) throw new Error('格式不符');
+  } catch {
+    showToast('匯入失敗：不是看板匯出的 JSON 檔');
+    return;
+  } finally {
+    e.target.value = ''; // 清空才能重複選同一個檔案
+  }
+  const previous = cards;
+  cards = imported.map(mergeNote);
+  editingId = null;
+  save();
+  showToast(`已匯入 ${cards.length} 張卡片，取代原有 ${previous.length} 張`, () => { cards = previous; });
+};
+// 每分鐘更新逾期標示；正在操作卡片時略過
+setInterval(() => {
+  if (!editingId && !dragging && !board.querySelector('.list :focus')) render();
+}, 60000);
+// 同時開多個分頁時保持同步，避免互相覆蓋
+addEventListener('storage', () => { cards = load(); render(); });
+render();
+</script>
+</body>
+</html>
